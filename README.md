@@ -15,6 +15,8 @@ Dolphin and it shows up in Yazi, and vice versa.
   listing only the tags the files already have
 - **Clear** all tags from selected/hovered files
 - **View** the tags of a file in a popup
+- **Filter** by tag: search Baloo for files with a tag, pick some with `sk`
+  and get them selected in Yazi
 - Optional **inline display** of tags in your file list, right next to
   permissions/size/date, via a cached preloader (no per-render exec, no lag)
 
@@ -23,6 +25,8 @@ Dolphin and it shows up in Yazi, and vice versa.
 - `kioclient` (KDE), used to list the tags Baloo knows (`kioclient ls tags:/`).
   Without it the add popup opens with an empty list, but new tags can
   still be created.
+- For `filter`: `baloosearch6` (KDE Baloo) and `sk` (skim); `bat` is used
+  for the preview if present, otherwise `cat`.
 - The `attr` package, which provides `getfattr`/`setfattr`:
 
 ```bash
@@ -79,9 +83,14 @@ desc = "Clear all tags"
 on = ["t", "v"]
 run = "plugin xtags view"
 desc = "View tags"
+
+[[mgr.prepend_keymap]]
+on = ["t", "f"]
+run = "plugin xtags filter"
+desc = "Filter by tag"
 ```
 
-Adjust the key sequences if `t,a`/`t,x`/`t,d`/`t,v` collide with something
+Adjust the key sequences if `t,a`/`t,x`/`t,d`/`t,v`/`t,f` collide with something
 else in your keymap.
 
 ### 3. Bind the popup keys in the `[input]` keymap
@@ -164,6 +173,15 @@ the same pattern -- the important part is the `xtags.get(path)` call.
 
 `plugin xtags remove` opens the same popup listing the union of the tags
 of the selected files; Enter removes the chosen tags from all of them.
+
+## Filtering by tag
+
+`plugin xtags filter` asks for one tag (`Tag (Baloo):`), and Baloo returns
+the files that have it. The list opens in `sk` with a preview; Tab picks
+several. After Yazi's confirmation for the shell command, the picked files
+are selected in Yazi (toggled, so a file already selected becomes
+unselected) and the first one is revealed. Cancelling `sk` changes nothing.
+Only files indexed by Baloo are found.
 
 ## How it works
 

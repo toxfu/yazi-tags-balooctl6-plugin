@@ -29,6 +29,11 @@ local get_state = ya.sync(function(state, path)
 	return state.cache[path]
 end)
 
+-- Run a manager command from async context (used by `filter`).
+local emit = ya.sync(function(_, cmd, args)
+	ya.emit(cmd, args)
+end)
+
 -- Selected files, or the hovered file if nothing is selected.
 -- Must be declared once at module scope (not re-created per call).
 local get_targets = ya.sync(function()
@@ -396,6 +401,7 @@ end
 --   plugin xtags remove  -- pick tag(s) to remove from the selection
 --   plugin xtags clear   -- wipe all tags from selection
 --   plugin xtags view    -- show tags of the hovered/first file
+--   plugin xtags filter  -- find files by tag (Baloo + sk) and select them
 --   mgr:plugin xtags up|down|mark  -- picker navigation ([input] keymap)
 -- ---------------------------------------------------------------------
 
@@ -469,6 +475,34 @@ function M:entry(job)
 		for _, url in ipairs(files) do
 			write_tags(to_path(url), {})
 		end
+	elseif action == "filter" then
+		local value, event = ya.input({
+			title = "Tag (Baloo):",
+			pos = { "center", w = 40 },
+		})
+		if event ~= 1 or trim(value) == "" then
+			return
+		end
+		-- Single-quote escaping for the shell script below.
+		value = trim(value):gsub("'", "'\\''")
+
+		-- Search Baloo for files with that tag, pick some with sk, then
+		-- select them in Yazi and reveal the first one.
+		local script = string.format(
+			[[
+				sel=$(baloosearch6 'tag:"%s"' 2>/dev/null | sk --multi --preview "bat --color=always --style=numbers {} 2>/dev/null || cat {}")
+				[ -z "$sel" ] && exit 0
+				first=""
+				while IFS= read -r f; do
+					[ -z "$f" ] && continue
+					[ -z "$first" ] && first="$f"
+					ya emit toggle -- "$f"
+				done <<< "$sel"
+				[ -n "$first" ] && ya emit reveal -- "$first"
+			]],
+			value
+		)
+		emit("shell", { script, block = true, confirm = true })
 	elseif action == "view" then
 		local path = to_path(files[1])
 		local tags = read_xattr(path)

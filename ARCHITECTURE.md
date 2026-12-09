@@ -18,6 +18,7 @@ each file, a comma-separated list, shared with Baloo/Dolphin.
 | Tag picker | The filter is a real Yazi input in realtime mode. Each change of its text updates the query. Enter returns the chosen tags; Esc returns nothing. The list is a component added to Yazi's `Modal` layer while the popup is open and removed when it closes. |
 | Picker keys | Up/Down/Tab arrive as separate plugin runs from the `[input]` keymap (`mgr:plugin xtags up|down|mark`). If a popup is open they act on its state. If not, Up/Down re-emit the input's own history recall (`input:recall`) and Tab does nothing. |
 | Preloader | Yazi runs it once per file as the file enters view; it fills the cache. |
+| Filter | `filter` builds a shell script and runs it with Yazi's `shell` command (blocking, with confirmation). The script runs `baloosearch6`, then `sk`, and sends the picks back with `ya emit toggle` / `reveal`. The tag is single-quote-escaped before it goes into the script. |
 | Entry actions | `add`, `remove`, `clear`, `view` act on the selected files, or the hovered file if none is selected. The targets are captured before any popup opens. |
 
 ## Where each step runs

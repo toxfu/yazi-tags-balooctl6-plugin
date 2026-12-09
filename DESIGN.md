@@ -47,3 +47,5 @@ The Up/Down/Tab bindings live in the user's `[input]` keymap (see README).
 - `remove` with no tags on the targets: notification `No tags to remove`;
   no popup opens.
 - `clear` shows nothing; it removes the attribute.
+- `filter`: a centred input titled `Tag (Baloo):`, followed by Yazi's shell
+  confirmation, then `sk` full-screen with a file preview (see README).
