@@ -9,8 +9,10 @@ Dolphin and it shows up in Yazi, and vice versa.
 
 ## Features
 
-- **Add** tags to selected/hovered files
-- **Remove** specific tags (leaving the rest intact)
+- **Add** tags to selected/hovered files from a popup that lists every tag
+  Baloo knows, with live filtering and the option to create a new one
+- **Remove** specific tags (leaving the rest intact) from the same popup,
+  listing only the tags the files already have
 - **Clear** all tags from selected/hovered files
 - **View** the tags of a file in a popup
 - Optional **inline display** of tags in your file list, right next to
@@ -18,7 +20,10 @@ Dolphin and it shows up in Yazi, and vice versa.
 
 ## Requirements
 
-The `attr` package, which provides `getfattr`/`setfattr`:
+- `kioclient` (KDE), used to list the tags Baloo knows (`kioclient ls tags:/`).
+  Without it the add popup opens with an empty list, but new tags can
+  still be created.
+- The `attr` package, which provides `getfattr`/`setfattr`:
 
 ```bash
 # Arch / CachyOS
@@ -79,7 +84,38 @@ desc = "View tags"
 Adjust the key sequences if `t,a`/`t,x`/`t,d`/`t,v` collide with something
 else in your keymap.
 
-### 3. (Optional) Show tags inline in your file list
+### 3. Bind the popup keys in the `[input]` keymap
+
+The popup's filter is a regular Yazi input, so moving through the list and
+marking tags is done with keys bound in the `[input]` section of
+`keymap.toml`:
+
+```toml
+[[input.prepend_keymap]]
+on   = "<Up>"
+run  = "mgr:plugin xtags up"
+desc = "xtags: previous tag / recall previous input"
+
+[[input.prepend_keymap]]
+on   = "<Down>"
+run  = "mgr:plugin xtags down"
+desc = "xtags: next tag / recall next input"
+
+[[input.prepend_keymap]]
+on   = "<Tab>"
+run  = "mgr:plugin xtags mark"
+desc = "xtags: mark/unmark tag"
+```
+
+When no xtags popup is open, Up/Down keep their usual job in every other
+input (recalling previous entries) and Tab does nothing, as before.
+`<C-p>`/`<C-n>` are not touched. If you uninstall the plugin, remove these
+lines too, or Up/Down stop recalling input history.
+
+Without these bindings the popup still works for typing, filtering and
+Enter, but Enter always applies the first match.
+
+### 4. (Optional) Show tags inline in your file list
 
 If you have a custom `Linemode` function in `init.lua` (for permissions,
 size, date, etc.), you can append the cached tags to it:
@@ -115,6 +151,20 @@ Then set `linemode = "details"` under `[mgr]` in `yazi.toml`.
 If you don't have a custom linemode, you can build a minimal one following
 the same pattern -- the important part is the `xtags.get(path)` call.
 
+## Using the popup
+
+`plugin xtags add` opens a filter box with the tag list below it:
+
+- Type to filter (case-insensitive substring). If the text is not an
+  existing tag, a `[+] Create "…"` row appears.
+- Up/Down move the highlight; Tab marks or unmarks the highlighted tag
+  (`[x]`). Tab on the create row creates that tag and marks it.
+- Enter applies every marked tag, or the highlighted one if none is marked.
+  Esc cancels without changes.
+
+`plugin xtags remove` opens the same popup listing the union of the tags
+of the selected files; Enter removes the chosen tags from all of them.
+
 ## How it works
 
 - `preload` is Yazi's official, stable per-file async hook. It's called
@@ -131,6 +181,12 @@ the same pattern -- the important part is the `xtags.get(path)` call.
   the change until you restart it (the cache doesn't expire automatically).
 - Requires a filesystem that supports extended attributes (ext4, btrfs,
   xfs, etc. all do; some network filesystems may not).
+
+## Documents
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): what each part of `main.lua` does,
+  where it runs and what it reads/writes.
+- [DESIGN.md](DESIGN.md): how the popup looks, its keys and visible texts.
 
 ## License
 
