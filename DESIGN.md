@@ -1,7 +1,7 @@
 # Design
 
-Covers what the user sees: the tag popup, its keys and texts, and the
-`view` dialog. Read it before changing anything visible. Code: the picker
+Covers what the user sees: the tag popup, its keys and texts, the
+`view` dialog and the tag browser. Read it before changing anything visible. Code: the picker
 and `M:redraw` part of `main.lua`; internals are in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -49,3 +49,25 @@ The Up/Down/Tab bindings live in the user's `[input]` keymap (see README).
 - `clear` shows nothing; it removes the attribute.
 - `filter`: a centred input titled `Tag (Baloo):`, followed by Yazi's shell
   confirmation, then `sk` full-screen with a file preview (see README).
+
+## Tag browser (`browse` / `jump`)
+
+- `browse` opens a new Yazi tab on the browser folder; the user's original
+  tab is left as it was. Run from inside the browser (root, a tag or a
+  search there), it refreshes in the same tab and the tab stays in its
+  folder.
+- Tagging from Yazi updates the browser at once: a file appears in, or
+  leaves, the folders of the tags added or removed; a tag folder left
+  empty disappears (a tab inside it moves up to the root). There is no custom drawing: it is Yazi's own
+  three-column view, so keys, filter (`f`/smart-filter), `fd` search,
+  linemode and previewers are the user's usual ones.
+- Root: one folder per tag, named exactly like the tag. Inside a tag: each
+  file under its real name. Files of the same tag that share a name are
+  all shown by their full path, written with `∕` instead of `/`
+  (`∕home∕user∕papers∕notes.pdf`).
+- `fd` search from the root lists results as `Tag/name`, so the tag of
+  each result is visible.
+- `jump` on a non-link: notification `Not a link to a tagged file`.
+- Errors: `XDG_RUNTIME_DIR is not set`, `Could not clear <dir>: <error>`,
+  one notification listing `<tag>: <error>` per failing tag, and
+  `N file(s) could not be linked`.

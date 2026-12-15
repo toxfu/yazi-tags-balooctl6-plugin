@@ -94,9 +94,172 @@ local function read_xattr(path)
 	return ""
 end
 
+-- ---------------------------------------------------------------------
+-- Tag browser. Yazi's columns can only list a directory (or fd/rg search
+-- results), so `browse` mirrors Baloo's tags as a directory in RAM:
+--   $XDG_RUNTIME_DIR/xtags/<tag>/<symlink to each file with that tag>
+-- Yazi previews and opens a symlink through its target, so the user's own
+-- previewers and openers apply. Each run refreshes the tree from Baloo;
+-- tags changed from Yazi in between update their folders right away.
+-- ---------------------------------------------------------------------
+
+-- Stands in for "/" in a link name (a file name cannot contain "/").
+local PATH_SLASH = "∕"
+
+local function browse_root()
+	local runtime = os.getenv("XDG_RUNTIME_DIR")
+	if not runtime or runtime == "" then
+		return nil
+	end
+	return runtime .. "/xtags"
+end
+
+-- Existing files Baloo has indexed with `tag` (exact match), without
+-- duplicates. Baloo's index can list files that were moved or deleted.
+local function tag_files(tag)
+	local child, err = Command("baloosearch6"):arg({ string.format('tag:"%s"', tag) }):output()
+	if not child or not child.status.success then
+		return nil, (child and trim(child.stderr) or tostring(err))
+	end
+	local seen, list = {}, {}
+	for line in child.stdout:gmatch("[^\n]+") do
+		if line:sub(1, 1) == "/" and not seen[line] then
+			seen[line] = true
+			if fs.cha(Url(line)) then
+				list[#list + 1] = line
+			end
+		end
+	end
+	return list
+end
+
+-- Link the files of one tag into `dir`. Each link keeps the file's real
+-- name; files sharing a name are all shown by their full path instead.
+-- Returns how many links could not be created.
+local function link_tag_files(dir, files)
+	local by_name = {}
+	for _, path in ipairs(files) do
+		local name = path:match("[^/]+$")
+		by_name[name] = (by_name[name] or 0) + 1
+	end
+
+	local plain, failed = {}, 0
+	for _, path in ipairs(files) do
+		if by_name[path:match("[^/]+$")] == 1 then
+			plain[#plain + 1] = path
+		else
+			local name = path:gsub("/", PATH_SLASH)
+			local child = Command("ln"):arg({ "-s", "--", path, dir .. "/" .. name }):output()
+			if not child or not child.status.success then
+				failed = failed + 1
+			end
+		end
+	end
+	if #plain > 0 then
+		local args = { "-s", "-t", dir, "--" }
+		for _, path in ipairs(plain) do
+			args[#args + 1] = path
+		end
+		local child = Command("ln"):arg(args):output()
+		if not child or not child.status.success then
+			-- `ln` keeps going after an error; count the links it left out.
+			local _, n = (child and child.stderr or ""):gsub("\n", "")
+			failed = failed + math.max(n, child and 0 or #plain)
+		end
+	end
+	return failed
+end
+
+-- The browser root, when a browser has been built.
+local function built_browser()
+	local root = browse_root()
+	if root and fs.cha(Url(root)) then
+		return root
+	end
+end
+
+-- The file behind `path`: links inside the browser resolve to their
+-- target, any other path is returned as is.
+local function real_path(path, root)
+	if path:sub(1, #root + 1) ~= root .. "/" then
+		return path
+	end
+	local child = Command("readlink"):arg({ "-f", "--", path }):output()
+	if child and child.status.success then
+		return trim(child.stdout)
+	end
+	return path
+end
+
+-- Rewrite one tag folder so it links exactly `files`. The folder is kept
+-- (so a tab inside it stays there) unless no file is left.
+-- Returns how many links could not be created.
+local function relink_tag(dir, files)
+	local url = Url(dir)
+	for _, f in ipairs(fs.read_dir(url, { resolve = true }) or {}) do
+		if f.link_to then
+			fs.remove("file", f.url)
+		end
+	end
+	if #files == 0 then
+		fs.remove("dir", url)
+		return 0
+	end
+	local ok, err = fs.create("dir_all", url)
+	if not ok then
+		ya.notify({ title = "xtags", content = "Could not create " .. dir .. ": " .. tostring(err), timeout = 5, level = "error" })
+		return #files
+	end
+	return link_tag_files(dir, files)
+end
+
+-- Update the browser right after a file's tags change in Yazi, without
+-- waiting for Baloo: only the folders of the added or removed tags change.
+local function sync_browser(root, path, old_list, new_list)
+	local old, new = {}, {}
+	for _, t in ipairs(old_list) do
+		old[t] = true
+	end
+	for _, t in ipairs(new_list) do
+		new[t] = true
+	end
+
+	local failed = 0
+	local function update(tag, add)
+		local dir = root .. "/" .. tag
+		local files = {}
+		for _, f in ipairs(fs.read_dir(Url(dir), { resolve = true }) or {}) do
+			local target = f.link_to and tostring(f.link_to)
+			if target and target ~= path then
+				files[#files + 1] = target
+			end
+		end
+		if add then
+			files[#files + 1] = path
+		end
+		failed = failed + relink_tag(dir, files)
+	end
+	for t in pairs(old) do
+		if not new[t] then
+			update(t, false)
+		end
+	end
+	for t in pairs(new) do
+		if not old[t] then
+			update(t, true)
+		end
+	end
+	if failed > 0 then
+		ya.notify({ title = "xtags", content = failed .. " file(s) could not be linked", timeout = 5, level = "warn" })
+	end
+end
+
 -- Write the tag list of one file (removing the xattr when the list is
--- empty) and refresh the Linemode cache.
+-- empty), refresh the Linemode cache and, if a browser exists, its links.
 local function write_tags(path, list)
+	local root = built_browser()
+	local real = root and real_path(path, root)
+	local old = real and split_tags(read_xattr(real))
 	local child, err
 	if #list == 0 then
 		child, err = Command("setfattr"):arg({ "-x", "user.xdg.tags", "--", path }):output()
@@ -114,6 +277,10 @@ local function write_tags(path, list)
 		return
 	end
 	set_state(path, table.concat(list, ","))
+	if root then
+		set_state(real, table.concat(list, ","))
+		sync_browser(root, real, old, list)
+	end
 end
 
 -- All tags known to Baloo (the same list Dolphin shows under "Tags").
@@ -395,6 +562,73 @@ function M.get(path)
 	return get_state(path) or ""
 end
 
+-- Whether the active tab is inside the browser (its root, a tag folder,
+-- or a search started there).
+local in_browser = ya.sync(function(_, root)
+	local cwd = tostring(cx.active.current.cwd)
+	local s, e = cwd:find(root, 1, true)
+	return s ~= nil and (e == #cwd or cwd:sub(e + 1, e + 1) == "/")
+end)
+
+local function browse()
+	local root = browse_root()
+	if not root then
+		ya.notify({ title = "xtags", content = "XDG_RUNTIME_DIR is not set", timeout = 5, level = "error" })
+		return
+	end
+	local root_url = Url(root)
+	local tags = baloo_tags()
+
+	-- Folders are updated in place, not recreated, so a tab already inside
+	-- the browser keeps its folder. Folders of tags Baloo no longer lists go.
+	local listed = {}
+	for _, tag in ipairs(tags) do
+		listed[tag:match("^[^/]+")] = true
+	end
+	for _, f in ipairs(fs.read_dir(root_url, {}) or {}) do
+		if not listed[f.name] then
+			fs.remove(f.cha.is_dir and "dir_all" or "file", f.url)
+		end
+	end
+
+	local failed, errors = 0, {}
+	for _, tag in ipairs(tags) do
+		local files, ferr = tag_files(tag)
+		if not files then
+			errors[#errors + 1] = tag .. ": " .. ferr
+		else
+			failed = failed + relink_tag(root .. "/" .. tag, files)
+		end
+	end
+	-- Opens even when Baloo returned no tags, so the empty result is visible.
+	fs.create("dir_all", root_url)
+
+	if #errors > 0 then
+		ya.notify({ title = "xtags", content = table.concat(errors, "\n"), timeout = 8, level = "error" })
+	end
+	if failed > 0 then
+		ya.notify({ title = "xtags", content = failed .. " file(s) could not be linked", timeout = 5, level = "warn" })
+	end
+	if not in_browser(root) then
+		emit("tab_create", { root_url })
+	end
+end
+
+-- The real file behind the hovered symlink, if any.
+local hovered_link = ya.sync(function()
+	local h = cx.active.current.hovered
+	return h and h.link_to and tostring(h.link_to)
+end)
+
+local function jump()
+	local target = hovered_link()
+	if not target then
+		ya.notify({ title = "xtags", content = "Not a link to a tagged file", timeout = 3 })
+		return
+	end
+	emit("reveal", { Url(target) })
+end
+
 -- ---------------------------------------------------------------------
 -- Functional plugin: bind these actions to keys in keymap.toml.
 --   plugin xtags add     -- pick tag(s) to add to the selection
@@ -402,6 +636,8 @@ end
 --   plugin xtags clear   -- wipe all tags from selection
 --   plugin xtags view    -- show tags of the hovered/first file
 --   plugin xtags filter  -- find files by tag (Baloo + sk) and select them
+--   plugin xtags browse  -- open the tag browser in a new tab
+--   plugin xtags jump    -- reveal the real file behind a browser link
 --   mgr:plugin xtags up|down|mark  -- picker navigation ([input] keymap)
 -- ---------------------------------------------------------------------
 
@@ -414,6 +650,12 @@ function M:entry(job)
 			ya.emit("input:recall", { action == "up" and -1 or 1 })
 		end
 		return
+	end
+
+	if action == "browse" then
+		return browse()
+	elseif action == "jump" then
+		return jump()
 	end
 
 	local files = get_targets()

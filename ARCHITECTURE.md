@@ -19,6 +19,8 @@ each file, a comma-separated list, shared with Baloo/Dolphin.
 | Picker keys | Up/Down/Tab arrive as separate plugin runs from the `[input]` keymap (`mgr:plugin xtags up|down|mark`). If a popup is open they act on its state. If not, Up/Down re-emit the input's own history recall (`input:recall`) and Tab does nothing. |
 | Preloader | Yazi runs it once per file as the file enters view; it fills the cache. |
 | Filter | `filter` builds a shell script and runs it with Yazi's `shell` command (blocking, with confirmation). The script runs `baloosearch6`, then `sk`, and sends the picks back with `ya emit toggle` / `reveal`. The tag is single-quote-escaped before it goes into the script. |
+| Tag browser | `browse` refreshes `$XDG_RUNTIME_DIR/xtags` in place: it removes folders of tags Baloo no longer lists, and for each tag of the add popup's list (`baloo_tags`) rewrites its folder (`relink_tag`) with the files `baloosearch6 'tag:"…"'` returns (`tag_files`: exact tag, paths deduplicated, missing files skipped). It opens the browser with `tab_create` unless the active tab is already inside it (`in_browser`). `relink_tag` removes a folder's links, removes the folder if no file is left, otherwise relinks through `link_tag_files`: files with a unique name in one `ln -s -t` call, files sharing a name one `ln -s` each, named by their full path with `∕` for `/`. Folders are rewritten, never recreated, so a tab inside one stays there. `jump` reads the hovered file's `link_to` and emits `reveal`. Neither needs selected files. |
+| Browser sync | `write_tags` (the single writer for add, remove and clear) checks whether a browser exists (`built_browser`). If so it resolves a link inside the browser to its target (`real_path`, `readlink -f`), reads the file's old tags before writing and calls `sync_browser`, which rewrites only the folders of the tags added or removed, using the folder's current link targets (`fs.read_dir` with `resolve`) plus or minus the file. It also refreshes the Linemode cache for both the link and the real path. |
 | Entry actions | `add`, `remove`, `clear`, `view` act on the selected files, or the hovered file if none is selected. The targets are captured before any popup opens. |
 
 ## Where each step runs
@@ -27,6 +29,16 @@ Command execution (`getfattr`, `setfattr`, `kioclient`), the input loop
 and the entry actions run in the plugin's async context. State changes and
 drawing run in Yazi's sync context. Rendering only reads the popup state
 already in memory; it never runs commands.
+
+## Why the browser is a folder of symlinks (decision approved)
+
+Yazi's columns can only list a directory or the results of its own
+`fd`/`rg` search; the plugin API has no way to fill a column with an
+arbitrary list of files. A folder of symlinks is something Yazi lists
+natively, and it previews and opens a symlink through its target, so the
+user's previewers, openers, filter and `fd` search all work unchanged. The
+folder lives in RAM (`XDG_RUNTIME_DIR`); there is no fallback when that
+variable is unset.
 
 ## Rules and edge cases
 
@@ -38,7 +50,13 @@ already in memory; it never runs commands.
 - The cache is never invalidated: tags changed outside Yazi show up after
   a restart (see README "Caveats").
 - If `kioclient` fails, a warning is shown and the add popup opens with an
-  empty list; new tags can still be created.
+  empty list; new tags can still be created. `browse` then opens an empty
+  browser.
+- The browser shows Baloo at the time `browse` last ran, plus the tag
+  changes made from Yazi since then; changes made elsewhere need a
+  refresh. Tag
+  folders that fail to be created or searched are reported together in
+  one error notification; links that fail are counted in a warning.
 
 ## Why not `ya.which` for typing (decision approved)
 

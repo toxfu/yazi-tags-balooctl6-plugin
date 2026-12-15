@@ -17,6 +17,8 @@ Dolphin and it shows up in Yazi, and vice versa.
 - **View** the tags of a file in a popup
 - **Filter** by tag: search Baloo for files with a tag, pick some with `sk`
   and get them selected in Yazi
+- **Browse** tags in Yazi's own columns: tags, their files and the preview
+  of your usual previewers, with a key to jump to the real file
 - Optional **inline display** of tags in your file list, right next to
   permissions/size/date, via a cached preloader (no per-render exec, no lag)
 
@@ -27,6 +29,8 @@ Dolphin and it shows up in Yazi, and vice versa.
   still be created.
 - For `filter`: `baloosearch6` (KDE Baloo) and `sk` (skim); `bat` is used
   for the preview if present, otherwise `cat`.
+- For `browse`: `kioclient`, `baloosearch6` and `ln` (coreutils), and
+  `XDG_RUNTIME_DIR` set (it is on any systemd session).
 - The `attr` package, which provides `getfattr`/`setfattr`:
 
 ```bash
@@ -88,10 +92,20 @@ desc = "View tags"
 on = ["t", "f"]
 run = "plugin xtags filter"
 desc = "Filter by tag"
+
+[[mgr.prepend_keymap]]
+on = ["t", "b"]
+run = "plugin xtags browse"
+desc = "Tag browser"
+
+[[mgr.prepend_keymap]]
+on = ["t", "g"]
+run = "plugin xtags jump"
+desc = "Go to the real file"
 ```
 
-Adjust the key sequences if `t,a`/`t,x`/`t,d`/`t,v`/`t,f` collide with something
-else in your keymap.
+Adjust the key sequences if `t,a`/`t,x`/`t,d`/`t,v`/`t,f`/`t,b`/`t,g` collide
+with something else in your keymap.
 
 ### 3. Bind the popup keys in the `[input]` keymap
 
@@ -182,6 +196,39 @@ several. After Yazi's confirmation for the shell command, the picked files
 are selected in Yazi (toggled, so a file already selected becomes
 unselected) and the first one is revealed. Cancelling `sk` changes nothing.
 Only files indexed by Baloo are found.
+
+## Tag browser
+
+`plugin xtags browse` opens a new tab on `$XDG_RUNTIME_DIR/xtags` (in RAM),
+which holds one folder per Baloo tag and, inside each, a symlink to every
+file with that tag. It is a normal Yazi folder, so:
+
+- The tag list is the current column; the files of the hovered tag show
+  on the right. Enter a tag and the tags move to the left, its files are
+  in the middle and the preview is on the right.
+- Preview and opening go through the real file, so your own previewers
+  and openers apply.
+- Links keep the file's real name. When two files of the same tag share a
+  name, both are shown by their full path, with `∕` (U+2215) in place of
+  `/`, because a file name cannot contain `/`.
+- Searching: Yazi's filter (`f`, or a plugin such as smart-filter) finds a
+  tag or a file in the current column; `search --via=fd` from the browser
+  root finds files across every tag, listed as `tag/name`.
+- `plugin xtags jump` on a link (also in search results) reveals the real
+  file in its own folder.
+
+Keeping it up to date:
+
+- Tags changed from Yazi (`add`, `remove`, `clear`, also on links inside
+  the browser) update the browser's folders at once, without waiting for
+  Baloo.
+- Running `browse` again from inside the browser refreshes it from Baloo
+  in the same tab instead of opening another one. Use it after changing
+  tags elsewhere (e.g. Dolphin), once Baloo has indexed the change.
+
+The refresh only knows what Baloo has indexed: a tag added from Yazi to a
+file Baloo does not index disappears from the browser on the next refresh.
+Files Baloo still lists but that no longer exist are skipped.
 
 ## How it works
 
